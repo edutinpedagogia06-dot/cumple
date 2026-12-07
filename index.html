@@ -63,7 +63,11 @@ button{font-family:inherit;color:inherit}
 /* ---------- Controles táctiles ---------- */
 #joy{position:fixed;left:calc(20px + var(--sl));bottom:calc(26px + var(--sb));width:132px;height:132px;border-radius:50%;z-index:6;
   background:radial-gradient(circle,rgba(255,255,255,.06) 0%,rgba(201,167,255,.16) 100%);border:2px solid rgba(255,230,190,.4);touch-action:none}
-#joy::after{content:"";position:absolute;inset:-26px;border-radius:50%}
+#joy{pointer-events:none;transition:border-color .15s,background .15s,opacity .2s;opacity:.8}
+#joy.on{opacity:1;border-color:rgba(255,230,190,.8)}
+#joy.run{border-color:#ffd98a;background:radial-gradient(circle,rgba(255,217,138,.12),rgba(255,158,203,.28))}
+#joyzone{position:fixed;left:0;bottom:0;width:50%;height:68%;z-index:5;touch-action:none}
+@media (hover:hover) and (pointer:fine){#joyzone{display:none}}
 #joy i{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;pointer-events:none;
   background:radial-gradient(circle at 35% 30%,#fff3dc,#ffb8dc 55%,#a77bff);box-shadow:0 4px 14px rgba(0,0,0,.45)}
 #joy b{position:absolute;font-size:11px;opacity:.55;pointer-events:none;font-weight:700}
@@ -146,6 +150,7 @@ button{font-family:inherit;color:inherit}
   <button id="qBtn" aria-label="Calidad gráfica"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
 </div>
 
+<div id="joyzone"></div>
 <div id="joy" aria-label="Joystick para caminar"><i id="knob"></i><b>▲</b><b>▼</b><b>◀</b><b>▶</b></div>
 <button id="act"></button>
 <div id="toast" role="status"></div>
@@ -224,7 +229,7 @@ const trackUrl = (i, nfd) => encodeURI('./' + (nfd ? TRACKS[i].normalize('NFD') 
 const audio = new Audio();
 audio.preload = 'auto'; audio.volume = 0; audio.setAttribute('playsinline', '');
 let ti = 0, attempt = 0, userPaused = false, loadTimer = 0, waitTimer = 0, blobUrl = null, fadeTimer = 0;
-const failed = new Set();
+const failed = new Set(); let wantNext = false;
 const playerEl = $('#player'), sndHint = $('#sndHint');
 const ICON_PLAY = 'M7 4.5v15l13-7.5z', ICON_PAUSE = 'M6 4.5h4v15H6zM14 4.5h4v15h-4z';
 
@@ -272,15 +277,15 @@ function trackFailed() {
   const from = ti; setTimeout(() => { if (ti === from) setTrack(ti + 1); }, 1800);
 }
 audio.addEventListener('error', () => { if (attempt < 2) { attempt++; loadSrc(); if (!userPaused) tryPlay(); } else trackFailed(); });
-audio.addEventListener('canplay', () => { clearTimeout(loadTimer); clearTimeout(waitTimer); failed.delete(ti); });
+audio.addEventListener('canplay', () => { clearTimeout(loadTimer); clearTimeout(waitTimer); failed.delete(ti); if (wantNext && !userPaused && audio.paused) tryPlay(); });
 audio.addEventListener('waiting', () => { clearTimeout(waitTimer); waitTimer = setTimeout(() => toast('Cargando la música… 🎵', 2500), 3000); });
 audio.addEventListener('playing', () => {
-  clearTimeout(waitTimer); sndHint.classList.remove('show'); updatePlayerUI();
+  wantNext = false; clearTimeout(waitTimer); sndHint.classList.remove('show'); updatePlayerUI();
   clearInterval(fadeTimer);
   fadeTimer = setInterval(() => { audio.volume = Math.min(.7, audio.volume + .035); if (audio.volume >= .7) clearInterval(fadeTimer); }, 100);
 });
 audio.addEventListener('pause', updatePlayerUI);
-audio.addEventListener('ended', () => setTrack(ti + 1));
+audio.addEventListener('ended', () => { wantNext = true; setTrack(ti + 1); });
 $('#pNext').onclick = () => { userPaused = false; setTrack(ti + 1); };
 $('#pPrev').onclick = () => { userPaused = false; setTrack(ti - 1); };
 $('#pPlay').onclick = () => {
@@ -303,7 +308,7 @@ setTrack(0, true);
    3. WEBGL 2
    ===================================================================== */
 const canvas = $('#c');
-const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: true, stencil: false, powerPreference: 'high-performance' });
+const gl = canvas.getContext('webgl2', { antialias: !matchMedia('(pointer:coarse)').matches, alpha: false, depth: true, stencil: false, powerPreference: 'high-performance' });
 if (!gl) { $('#go').textContent = 'No disponible'; $('#fail').style.display = 'block'; return; }
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); toast('Se perdió el contexto gráfico. Recargando…', 3000); });
 canvas.addEventListener('webglcontextrestored', () => location.reload());
@@ -328,6 +333,11 @@ vec3 haze(vec3 d){
   vec2 h=normalize(d.xz+vec2(1e-4));
   float g=max(dot(h,normalize(SUN.xz)),0.); g=g*g*g;
   return mix(vec3(.19,.085,.30),vec3(.98,.46,.36),g*.72);
+}
+vec3 tone(vec3 c){
+  c=1.-exp(-c*1.4);
+  c=pow(c,vec3(.93));
+  return mix(vec3(dot(c,vec3(.3,.59,.11))),c,1.14)*vec3(1.02,.98,1.04);
 }`;
 
 /* ----- Geometría principal (instanciada) ----- */
@@ -354,25 +364,43 @@ void main(){
 const FS_MAIN = `#version 300 es
 precision highp float;
 in vec3 vW; in vec3 vN; in vec3 vC; flat in float vE;
-uniform vec3 uCam; uniform float uFog; uniform vec4 uL[4]; uniform vec3 uLC[4]; uniform sampler2D uTex;
+uniform vec3 uCam; uniform float uFog,uT; uniform vec4 uL[4]; uniform vec3 uLC[4]; uniform sampler2D uTex;
 out vec4 o;
 ${GLSL_COMMON}
 void main(){
-  vec3 n=normalize(vN); if(!gl_FrontFacing) n=-n;
-  vec3 alb=vC; float em=vE;
-  if(vE>1.5){ vec3 t=texture(uTex,vC.xy).rgb; alb=t; em=smoothstep(.42,.72,dot(t,vec3(.3,.59,.11))); }
-  vec3 L=mix(vec3(.14,.075,.25),vec3(.52,.37,.74),n.y*.5+.5);
-  L+=vec3(1.,.52,.32)*.8*max(dot(n,SUN),0.);
-  L+=vec3(.50,.40,.90)*.5*max(dot(n,normalize(vec3(.4,.8,.55))),0.);
-  for(int i=0;i<4;i++){
-    vec3 d=uL[i].xyz-vW; float dist=length(d); float a=clamp(1.-dist/uL[i].w,0.,1.); a*=a;
-    L+=uLC[i]*a*(max(dot(n,d/dist),0.)*.8+.2);
+  vec3 dv=vW-uCam; float dd=length(dv); vec3 V=dv/dd;
+  vec3 c;
+  if(vE<-1.5){
+    /* estanque: reflejo del cielo, de la luna y de las luces */
+    vec3 nn=normalize(vec3(sin(vW.x*3.+uT*.8)*.05+sin(vW.z*5.-uT*1.1)*.035,1.,sin(vW.z*3.5+uT*.7)*.05+sin(vW.x*4.5+uT*1.3)*.035));
+    vec3 R=reflect(V,nn);
+    float fr=pow(1.-max(dot(-V,nn),0.),3.)*.6+.4;
+    vec3 refl=mix(haze(R)*.75,vec3(.12,.05,.26),smoothstep(0.,.55,R.y));
+    refl+=vec3(1.,.6,.3)*pow(max(dot(R,SUN),0.),90.)*2.2;
+    refl+=vec3(1.,.95,.85)*pow(max(dot(R,normalize(vec3(.42,.40,-.75))),0.),500.)*1.2;
+    for(int i=0;i<4;i++){ vec3 Ld=normalize(uL[i].xyz-vW); refl+=uLC[i]*pow(max(dot(R,Ld),0.),70.)*.9; }
+    c=mix(vec3(.07,.05,.22),refl,fr);
+  } else {
+    vec3 n=normalize(vN); if(!gl_FrontFacing) n=-n;
+    vec3 alb=vC; float em=max(vE,0.);
+    if(vE>1.5){ vec3 t=texture(uTex,vC.xy).rgb; alb=t; em=smoothstep(.42,.72,dot(t,vec3(.3,.59,.11))); }
+    if(vE<-.5){ float q=sin(vW.x*1.7)*sin(vW.z*1.9)+.5*sin(vW.x*5.1+vW.z*3.3)+.3*sin(vW.z*9.+vW.x*7.); alb*=.88+.07*q; }
+    vec3 L=mix(vec3(.14,.075,.25),vec3(.52,.37,.74),n.y*.5+.5);
+    L+=vec3(1.,.52,.32)*.8*max(dot(n,SUN),0.);
+    L+=vec3(.50,.40,.90)*.5*max(dot(n,normalize(vec3(.4,.8,.55))),0.);
+    float rim=pow(1.-max(dot(n,-V),0.),3.)*step(-.5,vE)*(1.-step(.5,n.y)*step(vE,-.5));
+    L+=vec3(1.,.5,.42)*rim*.5*(.3+.7*smoothstep(-.3,.7,dot(n,SUN)));
+    for(int i=0;i<4;i++){
+      vec3 d=uL[i].xyz-vW; float dist=length(d); float a=clamp(1.-dist/uL[i].w,0.,1.); a*=a;
+      L+=uLC[i]*a*(max(dot(n,d/dist),0.)*.8+.2);
+    }
+    c=alb*mix(L,vec3(1.5),min(em,1.));
   }
-  vec3 c=alb*mix(L,vec3(1.5),min(em,1.));
-  vec3 dv=vW-uCam; float dd=length(dv);
   float f=1.-exp(-dd*dd*uFog*uFog);
-  c=mix(c,haze(dv/dd),f);
-  o=vec4(c,1.);
+  float hf=exp(-max(vW.y,0.)*.32)*(1.-exp(-dd*.02));      /* neblina baja entre los árboles */
+  f=max(f,hf*.5);
+  c=mix(c,haze(V),f);
+  o=vec4(tone(c),1.);
 }`;
 
 /* ----- Cielo ----- */
@@ -409,7 +437,10 @@ void main(){
   float md=dot(d,MN), md2=dot(d,normalize(MN+vec3(-.035,.02,0.)));
   float cres=smoothstep(.99905,.9993,md)*(1.-smoothstep(.99905,.9993,md2));
   c+=vec3(1.,.93,.82)*cres*.95+vec3(.6,.5,.95)*pow(max(md,0.),260.)*.35;
-  c+=(hash(gl_FragCoord.xy+fract(uT))-.5)/200.;
+  float az=atan(d.x,-d.z), sa=atan(SUN.x,-SUN.z);
+  float ray=pow(.5+.5*sin((az-sa)*46.+sin(uT*.2)*.6),3.);
+  c+=vec3(1.,.55,.3)*ray*pow(sd,5.)*.3*smoothstep(-.02,.1,y)*(1.-m);
+  c=tone(c)+(hash(gl_FragCoord.xy+fract(uT))-.5)/220.;
   o=vec4(c,1.);
 }`;
 
@@ -690,13 +721,14 @@ function mkGiftLid() {
 function mkGiftGlow() { const m = new Mesh(); m.box(0, .553, 0, .56, .004, .56, [1, .9, .6], [1, .95, .75], [1, 0, 0]); return m; }
 
 /* ---------- Cartel (textura dibujada con canvas 2D) ---------- */
-const signCanvas = document.createElement('canvas'); signCanvas.width = 1536; signCanvas.height = 512;
+const signCanvas = document.createElement('canvas'); signCanvas.width = 3072; signCanvas.height = 1024;
 const signTex = gl.createTexture();
 const FONT = '"Dancing Script","Segoe Script","Snell Roundhand","Brush Script MT",cursive';
 function rrect(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 function star4(c, x, y, s) { c.beginPath(); c.moveTo(x, y - s); c.quadraticCurveTo(x, y, x + s, y); c.quadraticCurveTo(x, y, x, y + s); c.quadraticCurveTo(x, y, x - s, y); c.quadraticCurveTo(x, y, x, y - s); c.fill(); }
 function drawSign() {
   const W = 1536, H = 512, c = signCanvas.getContext('2d');
+  c.setTransform(2, 0, 0, 2, 0, 0); c.lineJoin = 'round';
   let g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#3b1a52'); g.addColorStop(.5, '#2a1142'); g.addColorStop(1, '#361a4c');
   c.fillStyle = g; c.fillRect(0, 0, W, H);
   c.globalAlpha = .06; for (let i = 0; i < 48; i++) { c.fillStyle = i % 2 ? '#fff' : '#000'; c.fillRect(0, i * 10.8 + (i * 37) % 7, W, 2); } c.globalAlpha = 1;
@@ -707,19 +739,22 @@ function drawSign() {
   c.textAlign = 'center'; c.textBaseline = 'middle';
   const fit = (txt, weight, size, maxW) => { c.font = weight + ' ' + size + 'px ' + FONT; const w = c.measureText(txt).width; return w > maxW ? Math.floor(size * maxW / w) : size; };
   const line = (txt, weight, size, y, fill, glow) => {
-    const s = fit(txt, weight, size, 1250); c.font = weight + ' ' + s + 'px ' + FONT;
+    const s = fit(txt, weight, size, 1370); c.font = weight + ' ' + s + 'px ' + FONT;
+    c.shadowBlur = 0; c.lineWidth = Math.max(6, s * .06); c.strokeStyle = 'rgba(28,6,48,.95)'; c.strokeText(txt, W / 2, y);
     c.shadowColor = glow; c.shadowBlur = 34; c.fillStyle = fill; c.fillText(txt, W / 2, y); c.shadowBlur = 12; c.fillText(txt, W / 2, y); c.shadowBlur = 0;
   };
-  line('Feliz cumpleaños', 700, 150, 128, '#fff3dc', 'rgba(255,200,120,.9)');
+  line('Feliz cumpleaños', 700, 165, 118, '#fff3dc', 'rgba(255,200,120,.9)');
   const gg = c.createLinearGradient(380, 0, 1160, 0); gg.addColorStop(0, '#ffb8dc'); gg.addColorStop(.5, '#fff1c9'); gg.addColorStop(1, '#ffc27a');
-  line('Isabella,', 700, 220, 278, gg, 'rgba(255,130,190,.95)');
-  line('pásala bonito', 600, 120, 418, '#ffe6f3', 'rgba(255,160,210,.9)');
+  line('Isabella,', 700, 235, 270, gg, 'rgba(255,130,190,.95)');
+  line('pásala bonito', 600, 128, 424, '#ffe6f3', 'rgba(255,160,210,.9)');
   c.fillStyle = '#fff3dc'; [[250, 250, 12], [1290, 215, 15], [190, 400, 10], [1350, 395, 12], [520, 60, 9], [1040, 455, 9]].forEach(p => star4(c, p[0], p[1], p[2]));
   gl.bindTexture(gl.TEXTURE_2D, signTex);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, signCanvas);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
   gl.generateMipmap(gl.TEXTURE_2D);
+  const an = gl.getExtension('EXT_texture_filter_anisotropic');
+  if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(an.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -762,6 +797,7 @@ const SP = (x, y, z, size, ph, kind, sp, r, g, b) => spts.push(x, y, z, size, ph
 const POLES = [[4.75, 3.99], [-4.75, 3.99], [-4.75, -3.99], [4.75, -3.99]];
 const COLL = [];                       /* colisiones circulares [x,z,radio] */
 const TABLE_H = .98;
+const POND = [-8.4, 3.4, 2.6];
 const SIGN_Z = -7.0;
 
 function buildWorld() {
@@ -779,7 +815,7 @@ function buildWorld() {
     const gn = p => { const e = .6, hx = height(p[0] + e, p[2]) - height(p[0] - e, p[2]), hz = height(p[0], p[2] + e) - height(p[0], p[2] - e); return nrm([-hx / (2 * e), 1, -hz / (2 * e)]); };
     for (let ri = 0; ri < RN; ri++) for (let si = 0; si < SG; si++) {
       const a = gp(ri, si), b = gp(ri, si + 1), c = gp(ri + 1, si + 1), d = gp(ri + 1, si);
-      const mt = [0, 0, 0];
+      const mt = [-1, 0, 0];
       if (ri === 0) m.tri(a, d, c, [gc(a), gc(d), gc(c)], mt, [a[0], -5, a[2]], [gn(a), gn(d), gn(c)]);
       else { m.tri(a, d, c, [gc(a), gc(d), gc(c)], mt, [a[0], -5, a[2]], [gn(a), gn(d), gn(c)]); m.tri(a, c, b, [gc(a), gc(c), gc(b)], mt, [a[0], -5, a[2]], [gn(a), gn(c), gn(b)]); }
     }
@@ -804,7 +840,7 @@ function buildWorld() {
   }
   /* ----- árboles, arbustos, rocas, hierba, flores, hongos ----- */
   const pines = [], rounds = [], bushes = [], rocks = [], grass = [], flowers = [], shrooms = [];
-  const place = (list, x, z, s, yaw, tint, dy = 0) => list.push(x, height(x, z) + dy, z, s, yaw, tint[0], tint[1], tint[2]);
+  const place = (list, x, z, s, yaw, tint, dy = 0) => { if (Math.hypot(x - POND[0], z - POND[1]) < POND[2] + .4) return; list.push(x, height(x, z) + dy, z, s, yaw, tint[0], tint[1], tint[2]); };
   const sunClear = (x, z, w) => sunDiff(x, z) < w;
   for (let i = 0; i < 640; i++) {
     const a = rnd() * TAU, r0 = i < 90 ? rr(13.8, 24) : 14 + Math.pow(rnd(), .75) * 88;
@@ -839,6 +875,16 @@ function buildWorld() {
   const M = new Mesh(), FLG = new Mesh(), FL = new Mesh(), ST = [0, 0, 0];
   const pal = [[1, .55, .75], [.78, .62, 1], [1, .86, .52], [.55, .92, .85], [1, .66, .52], [.96, .92, 1]];
 
+  /* estanque con piedras, nenúfares y lotos */
+  M.annulus(POND[0], .05, POND[1], 0, POND[2], 36, [.1, .1, .2], [-2, 0, 0]);
+  for (let i = 0; i < 16; i++) { const a = i / 16 * TAU + rr(-.1, .1), r = POND[2] + rr(.05, .25);
+    M.sphere(POND[0] + Math.cos(a) * r, .12, POND[1] + Math.sin(a) * r, rr(.3, .5), rr(.2, .32), rr(.3, .5), 1, [.16, .13, .22], [.42, .38, .5], ST, false, .4, i); }
+  for (let i = 0; i < 7; i++) { const a = rr(0, TAU), r = rr(.4, 2.0), x = POND[0] + Math.cos(a) * r, z = POND[1] + Math.sin(a) * r;
+    M.annulus(x, .065, z, 0, rr(.18, .3), 10, [.15, .42, .32], ST);
+    if (i % 2 === 0) { M.sphere(x, .12, z, .09, .07, .09, 1, [.9, .4, .7], [1, .8, .95], [.7, 0, 0], true); SP(x, .16, z, .5, i * 2, 2, 1, .6, .25, .45); } }
+  COLL.push([POND[0], POND[1], POND[2] + .5]);
+  for (let i = 0; i < 6; i++) { const a = rr(0, TAU), r = rr(0, 2.2); SP(POND[0] + Math.cos(a) * r, .3, POND[1] + Math.sin(a) * r, rr(.12, .2), rr(0, 50), 3, rr(.4, 1), .5, .85, 1); }
+
   /* alfombra redonda */
   const rugC = [[.74, .56, .82], [.88, .68, .78], [.56, .44, .80], [.90, .80, .70]], rg = [.0, .55, 1.15, 1.75, 2.35, 2.95, 3.45, 3.95];
   for (let i = 0; i < 7; i++) M.annulus(0, .03, 0, rg[i], rg[i + 1], 40, rugC[i % 4], ST);
@@ -870,8 +916,8 @@ function buildWorld() {
     M.tube(x, candleY + .1, z, .1, .023, .023, 8, [1, .55, .75], [1, .62, .8], ST, true, true);
     M.box(x, candleY + .205, z, .005, .02, .005, [.1, .08, .08], [.1, .08, .08], ST);
     FL.sphere(x, candleY + .26, z, .016, .042, .016, 0, [1, .55, .15], [1, .95, .55], [1, 0, 0]);
-    SP(x, candleY + .27, z, .26, i * 1.7, 1, 1, 1.0, .58, .2);
-    SP(x, candleY + .26, z, .075, i * 1.7, 1, 1, 1, .95, .75);
+    SP(x, candleY + .27, z, .34, i * 1.7, 1, 1, 1.0, .58, .2);
+    SP(x, candleY + .26, z, .09, i * 1.7, 1, 1, 1, .95, .75);
   });
   SP(0, candleY + .35, 0, 1.0, 0, 1, 1, .55, .26, .1);
   world.candleTopY = candleY + .27;
@@ -987,10 +1033,10 @@ let dyn = null;
 /* =====================================================================
    6. ESTADO, CÁMARA Y ENTRADA
    ===================================================================== */
-const cam = { x: 0, y: 1.62, z: 6, yaw: 0, pitch: -.04, vx: 0, vz: 0, bob: 0 }; if (location.hash === '#debug') window.__cam = cam;
+const cam = { x: 0, y: 1.62, z: 6, yaw: 0, pitch: -.04, vx: 0, vz: 0, bob: 0 }; if (location.hash === '#debug') { window.__cam = cam; }
 const state = { modal: false, intro: false, started: false, t: 0, finale: 0, finaleDone: false, candle: 1, candleTarget: 1 };
 const gstate = GIFTS.map(() => ({ opened: false, t0: 0 }));
-const keys = {}, mv = { x: 0, y: 0 };
+const keys = {}, mv = { x: 0, y: 0, run: false }, lookVel = { x: 0, y: 0 }; let walk = null, walkHinted = false; if (location.hash === '#debug') window.__dbgState = () => ({ walk, lookVel, modal: state.modal });
 let W = 2, H = 2, aspect = 1, fov = 1.08, uPx = 500, tanH = .6;
 let qIndex = 0, scale = 0, baseScale = 0;
 const QUALITY = [{ n: 'Ahorro (más fluido)', s: .45 }, { n: 'Equilibrada', s: .6 }, { n: 'Nítida', s: .85 }];
@@ -1023,33 +1069,54 @@ const ptrs = new Map();
 canvas.addEventListener('pointerdown', e => {
   if (state.modal) return;
   canvas.setPointerCapture(e.pointerId);
-  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, t0: performance.now(), moved: 0 });
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, t0: performance.now(), tl: performance.now(), moved: 0 }); lookVel.x = lookVel.y = 0;
 });
 canvas.addEventListener('pointermove', e => {
   const p = ptrs.get(e.pointerId); if (!p || state.modal) return;
   const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY; p.moved += Math.abs(dx) + Math.abs(dy);
-  if (p.moved > 6) { if (state.intro) state.intro = false; const s = e.pointerType === 'mouse' ? .0042 : .0055; cam.yaw += dx * s; cam.pitch = clamp(cam.pitch - dy * s, -1.15, 1.15); }
+  if (p.moved > 6) {
+    if (state.intro) state.intro = false; walk = null;
+    const s = e.pointerType === 'mouse' ? .0042 : .0052, now = performance.now(), dtp = Math.max(.008, (now - p.tl) / 1000); p.tl = now;
+    cam.yaw += dx * s; cam.pitch = clamp(cam.pitch - dy * s, -1.15, 1.15);
+    if (e.pointerType !== 'mouse') { lookVel.x = lerp(lookVel.x, clamp(dx * s / dtp, -6, 6), .5); lookVel.y = lerp(lookVel.y, clamp(-dy * s / dtp, -4, 4), .5); }
+  }
 });
 const endPtr = (e, tap) => {
   const p = ptrs.get(e.pointerId); if (!p) return; ptrs.delete(e.pointerId);
-  if (tap && !state.modal && p.moved < 12 && performance.now() - p.t0 < 450) tapAt(e.clientX, e.clientY);
+  if (tap && !state.modal && p.moved < 12 && performance.now() - p.t0 < 450) { lookVel.x = lookVel.y = 0; tapAt(e.clientX, e.clientY); }
+  else if (performance.now() - p.tl > 90) lookVel.x = lookVel.y = 0;
 };
 canvas.addEventListener('pointerup', e => endPtr(e, true));
 canvas.addEventListener('pointercancel', e => endPtr(e, false));
 
 /* ----- joystick ----- */
-const joy = $('#joy'), knob = $('#knob'); let joyId = null;
+const joy = $('#joy'), knob = $('#knob'), zone = $('#joyzone'); let joyId = null, jInfo = null;
 function moveJoy(e) {
   const r = joy.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, R = r.width * .36;
   let dx = e.clientX - cx, dy = e.clientY - cy; const d = Math.hypot(dx, dy); if (d > R) { dx *= R / d; dy *= R / d; }
   knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
-  let x = dx / R, y = dy / R; const m = Math.hypot(x, y); if (m < .14) { x = 0; y = 0; }
-  mv.x = x; mv.y = y; if (m > .14 && state.intro) state.intro = false;
+  let x = dx / R, y = dy / R; const m = Math.hypot(x, y); if (m < .12) { x = 0; y = 0; }
+  /* curva suave: movimientos pequeños = pasos lentos */
+  const k = m < .12 ? 0 : Math.pow(m, 1.25) / m; mv.x = x * k; mv.y = y * k;
+  mv.run = m > .93; joy.classList.toggle('run', mv.run);
+  if (m > .12) { walk = null; if (state.intro) state.intro = false; }
 }
-joy.addEventListener('pointerdown', e => { joyId = e.pointerId; joy.setPointerCapture(e.pointerId); moveJoy(e); e.preventDefault(); });
-joy.addEventListener('pointermove', e => { if (e.pointerId === joyId) moveJoy(e); });
-const joyEnd = e => { if (e.pointerId !== joyId) return; joyId = null; mv.x = mv.y = 0; knob.style.transform = ''; };
-joy.addEventListener('pointerup', joyEnd); joy.addEventListener('pointercancel', joyEnd);
+zone.addEventListener('pointerdown', e => {
+  if (state.modal || joyId !== null) return;
+  joyId = e.pointerId; zone.setPointerCapture(e.pointerId); e.preventDefault();
+  jInfo = { t0: performance.now(), sx: e.clientX, sy: e.clientY, moved: 0 };
+  const w = joy.offsetWidth; joy.style.left = clamp(e.clientX - w / 2, 4, innerWidth - w - 4) + 'px'; joy.style.top = clamp(e.clientY - w / 2, 4, innerHeight - w - 4) + 'px'; joy.style.bottom = 'auto';
+  joy.classList.add('on'); moveJoy(e);
+});
+zone.addEventListener('pointermove', e => { if (e.pointerId !== joyId) return; jInfo.moved = Math.max(jInfo.moved, Math.hypot(e.clientX - jInfo.sx, e.clientY - jInfo.sy)); moveJoy(e); });
+const joyEnd = (e, tap) => {
+  if (e.pointerId !== joyId) return;
+  joyId = null; mv.x = mv.y = 0; mv.run = false; knob.style.transform = '';
+  joy.style.left = joy.style.top = joy.style.bottom = ''; joy.classList.remove('on', 'run');
+  /* un toque corto en esta zona también cuenta como tocar un objeto o el suelo */
+  if (tap && jInfo && jInfo.moved < 10 && performance.now() - jInfo.t0 < 350 && !state.modal) tapAt(e.clientX, e.clientY);
+};
+zone.addEventListener('pointerup', e => joyEnd(e, true)); zone.addEventListener('pointercancel', e => joyEnd(e, false));
 
 /* ----- teclado ----- */
 addEventListener('keydown', e => {
@@ -1122,7 +1189,14 @@ function tapAt(px, py) {
   GIFTS.forEach((g, i) => { const t = raySphere(o, d, [g.x, .03 + .42 * g.s, g.z], .78 * g.s); if (t > 0 && t < bt) { bt = t; best = { type: 'gift', i }; } });
   { const t = raySphere(o, d, [0, 1.5, 0], .72); if (t > 0 && t < bt) { bt = t; best = { type: 'cake' }; } }
   BALLOONS.forEach((b, i) => { if (!b.alive) return; const t = raySphere(o, d, [b.ax, b.len + .4, b.az], .55); if (t > 0 && t < bt) { bt = t; best = { type: 'balloon', i }; } });
-  if (best) act(best);
+  if (best) { act(best); return; }
+  if (d[1] < -.02 && !state.intro) {                                  /* suelo: caminar hasta ahí */
+    const t = (cam.y - height(cam.x, cam.z) - .0) / -d[1], gx = cam.x + d[0] * t, gz = cam.z + d[2] * t;
+    if (t < 30 && Math.hypot(gx, gz) < 12.4) {
+      walk = { x: gx, z: gz, t: 0, max: Math.hypot(gx - cam.x, gz - cam.z) / 2.8 + 1.5 };
+      for (let k = 0; k < 10; k++) emit(gx + rr(-.15, .15), .1, gz + rr(-.15, .15), rr(-.3, .3), rr(.5, 1.2), rr(-.3, .3), rr(.5, .9), .06 + rnd() * .05, 1, .85, .5, 1.5);
+    }
+  }
 }
 /* objetivo más cercano para el botón de acción */
 function findTarget() {
@@ -1169,12 +1243,20 @@ function update(dt, t) {
     cam.x = 0; cam.z = lerp(state.introFrom, state.introTo, k); cam.y = lerp(2.6, 1.62, k); cam.yaw = Math.sin(k * 3.1416) * .05; cam.pitch = lerp(.02, -.05, k);
     if (state.introT > 5.2) state.intro = false;
   } else if (state.started && !state.modal) {
+    if (lookVel.x || lookVel.y) { cam.yaw += lookVel.x * dt; cam.pitch = clamp(cam.pitch + lookVel.y * dt, -1.15, 1.15); const dk = Math.exp(-dt * 5.5); lookVel.x *= dk; lookVel.y *= dk; if (Math.abs(lookVel.x) + Math.abs(lookVel.y) < .02) lookVel.x = lookVel.y = 0; }
     let ix = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + mv.x;
     let iy = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) - mv.y;
     const len = Math.hypot(ix, iy); if (len > 1) { ix /= len; iy /= len; }
-    const run = (keys.ShiftLeft || keys.ShiftRight ? 1.7 : 1) * (len > 1.02 ? 1 : 1);
-    const sp = 3.0 * run, s = Math.sin(cam.yaw), c = Math.cos(cam.yaw);
-    const tx = (c * ix + s * iy) * sp, tz = (s * ix - c * iy) * sp, k = 1 - Math.exp(-dt * 9);
+    if (len > .05) walk = null;
+    const run = (keys.ShiftLeft || keys.ShiftRight || mv.run) ? 1.65 : 1;
+    const sp = 3.3 * run, s = Math.sin(cam.yaw), c = Math.cos(cam.yaw);
+    let tx = (c * ix + s * iy) * sp, tz = (s * ix - c * iy) * sp;
+    if (walk) {
+      const dx = walk.x - cam.x, dz = walk.z - cam.z, dd = Math.hypot(dx, dz); walk.t += dt;
+      if (dd < .35 || walk.t > walk.max) walk = null;
+      else { const f = Math.min(1, dd / .8); tx = dx / dd * 3.3 * f; tz = dz / dd * 3.3 * f; }
+    }
+    const k = 1 - Math.exp(-dt * 11);
     cam.vx += (tx - cam.vx) * k; cam.vz += (tz - cam.vz) * k;
     cam.x += cam.vx * dt; cam.z += cam.vz * dt; collide();
     const speed = Math.hypot(cam.vx, cam.vz); bobPh += speed * dt * 2.3;
@@ -1301,7 +1383,7 @@ try {
   resize();
   buildWorld();
   dyn = gpuPoints(new Float32Array(DYN_MAX * 10), true); dyn.count = 0;
-  cam.z = 6; state.introFrom = 14; state.introTo = aspect < 1 ? 7.8 : 5.6; state.introT = 0;
+  cam.z = 6; state.introFrom = 14; state.introTo = aspect < 1 ? 7.4 : 5.0; state.introT = 0;
   cam.x = 0; cam.z = state.introFrom; cam.y = 2.6;
   requestAnimationFrame(t => { last = t / 1000; frame(t); });
   const go = $('#go'); go.disabled = false; go.textContent = 'Entrar al bosque ✨';
@@ -1309,7 +1391,7 @@ try {
     $('#intro').classList.add('gone');
     state.started = true; state.intro = true; state.introT = 0;
     userPaused = false; sndHint.classList.remove('show'); tryPlay();
-    setTimeout(() => toast(isTouch ? 'Arrastra para mirar · joystick para caminar · toca los regalos 🎁' : 'Arrastra para mirar · WASD para caminar · clic en los regalos 🎁', 7000), 3800);
+    setTimeout(() => toast(isTouch ? 'Pulgar izquierdo: caminar · arrastra a la derecha: mirar · toca el suelo para ir ahí 🎁' : 'Arrastra para mirar · WASD para caminar · clic en los regalos 🎁', 7000), 3800);
     if (innerHeight > innerWidth) setTimeout(() => toast('💡 Gira tu celular en horizontal para ver más del bosque', 5000), 12000);
   });
 } catch (err) {
