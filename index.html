@@ -68,6 +68,16 @@ button{font-family:inherit;color:inherit}
 #joy.run{border-color:#ffd98a;background:radial-gradient(circle,rgba(255,217,138,.12),rgba(255,158,203,.28))}
 #joyzone{position:fixed;left:0;bottom:0;width:50%;height:68%;z-index:5;touch-action:none}
 @media (hover:hover) and (pointer:fine){#joyzone{display:none}}
+#look{position:fixed;right:calc(20px + var(--sr));bottom:calc(26px + var(--sb));width:112px;height:112px;border-radius:50%;z-index:6;touch-action:none;opacity:.8;
+  background:radial-gradient(circle,rgba(255,255,255,.06),rgba(158,200,255,.16));border:2px solid rgba(190,220,255,.4)}
+#look::after{content:"";position:absolute;inset:-18px;border-radius:50%}
+#look.on{opacity:1;border-color:rgba(190,220,255,.85)}
+#look i{position:absolute;left:50%;top:50%;width:48px;height:48px;margin:-24px 0 0 -24px;border-radius:50%;pointer-events:none;
+  background:radial-gradient(circle at 35% 30%,#fff,#bfe0ff 55%,#8a9bff);box-shadow:0 4px 14px rgba(0,0,0,.45)}
+#look b{position:absolute;font-size:10px;opacity:.55;pointer-events:none;font-weight:700}
+#look b:nth-of-type(1){top:5px;left:50%;transform:translateX(-50%)}#look b:nth-of-type(2){bottom:5px;left:50%;transform:translateX(-50%)}
+#look b:nth-of-type(3){left:8px;top:50%;transform:translateY(-50%)}#look b:nth-of-type(4){right:8px;top:50%;transform:translateY(-50%)}
+@media (hover:hover) and (pointer:fine){#look{display:none}}
 #joy i{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;pointer-events:none;
   background:radial-gradient(circle at 35% 30%,#fff3dc,#ffb8dc 55%,#a77bff);box-shadow:0 4px 14px rgba(0,0,0,.45)}
 #joy b{position:absolute;font-size:11px;opacity:.55;pointer-events:none;font-weight:700}
@@ -75,12 +85,12 @@ button{font-family:inherit;color:inherit}
 #joy b:nth-of-type(2){bottom:6px;left:50%;transform:translateX(-50%)}
 #joy b:nth-of-type(3){left:9px;top:50%;transform:translateY(-50%)}
 #joy b:nth-of-type(4){right:9px;top:50%;transform:translateY(-50%)}
-#act{position:fixed;right:calc(18px + var(--sr));bottom:calc(40px + var(--sb));z-index:6;min-height:62px;padding:0 24px;border-radius:99px;border:0;
+#act{position:fixed;right:calc(18px + var(--sr));bottom:calc(150px + var(--sb));z-index:6;min-height:62px;padding:0 24px;border-radius:99px;border:0;
   background:linear-gradient(135deg,#ffd98a,#ff9ecb);color:#2a1240;font-weight:700;font-size:16px;cursor:pointer;
   box-shadow:0 6px 24px rgba(255,158,203,.45),0 0 0 3px rgba(255,255,255,.25);display:none;align-items:center;gap:8px;touch-action:none}
 #act.show{display:flex;animation:pulse 1.6s ease-in-out infinite}
 #act:active{transform:scale(.94)}
-@media (hover:hover) and (pointer:fine){#joy{display:none}}
+@media (hover:hover) and (pointer:fine){#joy{display:none}#act{bottom:40px}}
 
 #toast{position:fixed;left:50%;bottom:calc(178px + var(--sb));transform:translate(-50%,10px);z-index:7;max-width:min(88vw,430px);
   padding:10px 18px;border-radius:18px;background:rgba(26,10,48,.88);border:1px solid rgba(255,217,138,.4);text-align:center;
@@ -152,6 +162,7 @@ button{font-family:inherit;color:inherit}
 
 <div id="joyzone"></div>
 <div id="joy" aria-label="Joystick para caminar"><i id="knob"></i><b>▲</b><b>▼</b><b>◀</b><b>▶</b></div>
+<div id="look" aria-label="Palanca para girar la cámara"><i id="lknob"></i><b>▲</b><b>▼</b><b>◀</b><b>▶</b></div>
 <button id="act"></button>
 <div id="toast" role="status"></div>
 
@@ -1118,6 +1129,20 @@ const joyEnd = (e, tap) => {
 };
 zone.addEventListener('pointerup', e => joyEnd(e, true)); zone.addEventListener('pointercancel', e => joyEnd(e, false));
 
+/* ----- palanca de cámara (derecha) ----- */
+const look = $('#look'), lknob = $('#lknob'), stick = { x: 0, y: 0 }; let lookId = null;
+function moveLook(e) {
+  const r = look.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, R = r.width * .36;
+  let dx = e.clientX - cx, dy = e.clientY - cy; const d = Math.hypot(dx, dy); if (d > R) { dx *= R / d; dy *= R / d; }
+  lknob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+  let x = dx / R, y = dy / R; const m = Math.hypot(x, y); if (m < .1) { x = y = 0; } else { const k = Math.pow(m, 1.4) / m; x *= k; y *= k; }
+  stick.x = x; stick.y = y; if (m > .1) { lookVel.x = lookVel.y = 0; if (state.intro) state.intro = false; }
+}
+look.addEventListener('pointerdown', e => { if (lookId !== null) return; lookId = e.pointerId; look.setPointerCapture(e.pointerId); look.classList.add('on'); moveLook(e); e.preventDefault(); });
+look.addEventListener('pointermove', e => { if (e.pointerId === lookId) moveLook(e); });
+const lookEnd = e => { if (e.pointerId !== lookId) return; lookId = null; stick.x = stick.y = 0; lknob.style.transform = ''; look.classList.remove('on'); };
+look.addEventListener('pointerup', lookEnd); look.addEventListener('pointercancel', lookEnd);
+
 /* ----- teclado ----- */
 addEventListener('keydown', e => {
   keys[e.code] = true;
@@ -1243,6 +1268,7 @@ function update(dt, t) {
     cam.x = 0; cam.z = lerp(state.introFrom, state.introTo, k); cam.y = lerp(2.6, 1.62, k); cam.yaw = Math.sin(k * 3.1416) * .05; cam.pitch = lerp(.02, -.05, k);
     if (state.introT > 5.2) state.intro = false;
   } else if (state.started && !state.modal) {
+    if (stick.x || stick.y) { cam.yaw += stick.x * 2.3 * dt; cam.pitch = clamp(cam.pitch - stick.y * 1.5 * dt, -1.15, 1.15); }
     if (lookVel.x || lookVel.y) { cam.yaw += lookVel.x * dt; cam.pitch = clamp(cam.pitch + lookVel.y * dt, -1.15, 1.15); const dk = Math.exp(-dt * 5.5); lookVel.x *= dk; lookVel.y *= dk; if (Math.abs(lookVel.x) + Math.abs(lookVel.y) < .02) lookVel.x = lookVel.y = 0; }
     let ix = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + mv.x;
     let iy = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) - mv.y;
@@ -1391,7 +1417,7 @@ try {
     $('#intro').classList.add('gone');
     state.started = true; state.intro = true; state.introT = 0;
     userPaused = false; sndHint.classList.remove('show'); tryPlay();
-    setTimeout(() => toast(isTouch ? 'Pulgar izquierdo: caminar · arrastra a la derecha: mirar · toca el suelo para ir ahí 🎁' : 'Arrastra para mirar · WASD para caminar · clic en los regalos 🎁', 7000), 3800);
+    setTimeout(() => toast(isTouch ? 'Izquierda: caminar · derecha: girar la cámara · toca el suelo para ir ahí 🎁' : 'Arrastra para mirar · WASD para caminar · clic en los regalos 🎁', 7000), 3800);
     if (innerHeight > innerWidth) setTimeout(() => toast('💡 Gira tu celular en horizontal para ver más del bosque', 5000), 12000);
   });
 } catch (err) {
